@@ -313,6 +313,13 @@ capture_deadline_ms() {
 capture_remaining_ms() {
   echo "$(( $1 - $(date +%s%3N) ))"
 }
+# watts with 3 decimals; NA when the battery exposes neither power_now nor current_now*voltage_now
+# C locale: mawk prints a decimal comma in many others, which would split the value over two columns of samples.csv
+battery_watts() {
+  LC_ALL=C awk -v d="$BAT" 'function rd(f,  v){ if ((getline v < (d "/" f)) <= 0) return ""; return v }
+    BEGIN { p = rd("power_now"); if (p == "") { i = rd("current_now"); v = rd("voltage_now"); if (i != "" && v != "") p = i * v / 1000000 }
+            if (p == "") print "NA"; else printf "%.3f\n", p / 1000000 }'
+}
 END=$(capture_deadline_ms "$DUR"); prev=1
 while [ "$(capture_remaining_ms "$END")" -gt 0 ]; do
   check_load
@@ -323,10 +330,7 @@ while [ "$(capture_remaining_ms "$END")" -gt 0 ]; do
   latch_ready; READY_PRE=$LOAD_READY # read BEFORE the AC sample
   ac=$(cat "$AC/online") && st=$(cat "$BAT/status") || { echo "cannot read the AC/battery state" >&2; sync; exit 1; }
   acat=$(date +%T.%N) # the time of the AC observation, not of the (possibly slow) GPU query below
-  # watts with 3 decimals; NA when the battery exposes neither power_now nor current_now*voltage_now
-  uw=$(awk -v d="$BAT" 'function rd(f,  v){ if ((getline v < (d "/" f)) <= 0) return ""; return v }
-    BEGIN { p = rd("power_now"); if (p == "") { i = rd("current_now"); v = rd("voltage_now"); if (i != "" && v != "") p = i * v / 1000000 }
-            if (p == "") print "NA"; else printf "%.3f\n", p / 1000000 }')
+  uw=$(battery_watts)
   if ! raw=$(B nvidia-smi -i "$GPU_IDX" --query-gpu=$Q --format=csv,noheader,nounits 2>&1); then
     echo "nvidia-smi sample query failed: $raw" >&2
     sync; exit 1

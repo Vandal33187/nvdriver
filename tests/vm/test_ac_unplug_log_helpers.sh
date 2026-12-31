@@ -74,6 +74,20 @@ eval "$(sed -n '/^SC() /p;/^unit_active() /p' "$SRC")"
   [ "$(capture_remaining_ms "$end")" = -1 ] || fail "expired capture accepted"
 ) || fail "fractional capture deadline"
 
+# Battery watts keep the decimal point in every locale: a comma would add a column to samples.csv.
+# This awk prints a comma unless the script asks for the C locale, as mawk does under de_DE; no locale has to be installed.
+(
+  eval "$(sed -n '/^battery_watts() {/,/^}/p' "$SRC")"
+  declare -F battery_watts >/dev/null || fail "missing battery_watts"
+  awk() { if [ "$LC_ALL" = C ]; then command awk "$@"; else command awk "$@" | tr . ,; fi; }
+  LC_ALL="" BAT=$T/bat; mkdir -p "$BAT"
+  [ "$(battery_watts)" = NA ] || fail "missing battery power gave $(battery_watts)"
+  echo 2500000 > "$BAT/current_now"; echo 17000000 > "$BAT/voltage_now"
+  [ "$(battery_watts)" = 42.500 ] || fail "current times voltage gave $(battery_watts)"
+  echo 15250000 > "$BAT/power_now"
+  [ "$(battery_watts)" = 15.250 ] || fail "power_now gave $(battery_watts)"
+) || fail "battery watts"
+
 # B passes output and the exit status through, even a nonzero one
 [ "$(B echo hi)" = hi ] || fail "B output"
 B sh -c 'exit 3' >/dev/null; [ $? -eq 3 ] || fail "B status"
