@@ -87,6 +87,29 @@ class ContributorMap(unittest.TestCase):
         text = ("# A `b_c` & d\n## See [the map](x.md) ##\n## Same\n### Same\n"
                 "~~~\n# comment\n```\n# still\n~~~\n    # code\n#hash\n<a id=\"kept\"></a>\n")
         self.assertEqual(GUIDE.section_anchors(text), {"a-b_c--d", "see-the-map", "same", "same-1", "kept"})
+        for text, anchors in (
+                ("    ```\n# Kept\n", {"kept"}),
+                ("```\n    ```\n# code\n```\n# Kept\n", {"kept"}),
+                ("<a id='one'></a> <a class=\"x\" id = \"two\"></a> <A ID=three></A>\n", {"one", "two", "three"}),
+                ("<a data-id=\"no\"></a>\n", set()),
+                ("<!--\n# gone\n<a id=\"gone\"></a>\n```\n--> # gone\n# Kept <!-- `note` -->\n", {"kept"}),
+                ("Use `<a id=\"gone\">` or ``<!-- ` ``.\n# Kept\n", {"kept"}),
+                ("# _One_ __two__ *_three_* snake_case `_x_` \\_y\\_\n", {"one-two-three-snake_case-_x_-_y_"})):
+            with self.subTest(text=text):
+                self.assertEqual(GUIDE.section_anchors(text), anchors)
+
+    def test_review_link_destinations(self):
+        self.make("docs/a b.md").write_text("# Caf\u00e9\n", encoding="utf-8")
+        for link in ('../AGENTS.md "Rules"', "../%41GENTS.md#rules", "<../AGENTS.md#rules>", "a%20b.md#caf%C3%A9",
+                     "https://example.com/%41 'title'"):
+            with self.subTest(link=link):
+                GUIDE.check_review_links(self.root, f"See [it]({link}).")
+        for link, error in (('gone.md "title"', "missing guide: docs/gone.md"),
+                            ("../AGENTS.md#gone 'title'", "missing guide section: AGENTS.md#gone"),
+                            ("<gone.md>", "missing guide: docs/gone.md"),
+                            ("gone%2Emd", "missing guide: docs/gone.md")):
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, f"^{error}$"):
+                GUIDE.check_review_links(self.root, f"See [it]({link}).")
 
     def test_module_family_moves_and_additions(self):
         initial = self.generate()
