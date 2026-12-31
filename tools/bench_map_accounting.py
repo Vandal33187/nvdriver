@@ -85,6 +85,9 @@ def main():
             cwd=ROOT,text=True,stderr=subprocess.PIPE,timeout=GIT_TIMEOUT,
         ).strip()
     except subprocess.CalledProcessError:
+        base=''
+    # --verify accepts an exclusion such as ^HEAD and prints it as ^<commit>.
+    if not base or base.startswith('^'):
         parser.error(f'base_ref must resolve to a commit: {args.base_ref}')
     old=subprocess.check_output(['git','show',f'{base}:{SOURCE}'],cwd=ROOT,timeout=GIT_TIMEOUT)
     new=(ROOT/SOURCE).read_bytes()

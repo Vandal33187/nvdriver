@@ -12,6 +12,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import bench_map_accounting as bench
 
+try:
+    from git_isolation import isolate_git_env
+except ImportError:
+    from tests.offline.git_isolation import isolate_git_env
+
 
 class BenchMapAccountingComparisonTests(unittest.TestCase):
     def test_incomplete_candidate_batch_is_not_compared(self):
@@ -51,6 +56,7 @@ class BenchMapAccountingBaselineTests(unittest.TestCase):
     """Real git objects as the baseline; compilation and timing are stubbed."""
 
     def setUp(self):
+        isolate_git_env(self)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -97,7 +103,7 @@ class BenchMapAccountingBaselineTests(unittest.TestCase):
         return status, stdout.getvalue(), stderr.getvalue(), compile_bench.call_count
 
     def test_baseline_that_is_not_one_commit_is_a_usage_error(self):
-        for base_ref in ("HEAD^{tree}", "HEAD:ledger.rs", "annotated..HEAD", "missing"):
+        for base_ref in ("HEAD^{tree}", "HEAD:ledger.rs", "annotated..HEAD", "^HEAD", "missing"):
             with self.subTest(base_ref=base_ref):
                 status, stdout, stderr, compilations = self.run_bench(base_ref)
                 self.assertEqual((status, stdout, compilations), (2, "", 0))
