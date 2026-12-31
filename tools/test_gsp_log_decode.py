@@ -359,5 +359,48 @@ class LibOS3Poison(unittest.TestCase):
         self.assertEqual([(r[0], r[1]) for r in recs], [(10, 0xFF), (20, 0xFF), (40, 3)])
 
 
+class SiteTable(unittest.TestCase):
+    """gsp_log_sites.tsv is edited by hand: a row that does not have its header's columns must not label a site."""
+
+    ROW = ["580.0", f"{SITE:#x}", "0", "file.c:func", "likely", "the call it follows"]
+
+    def decode(self, *rows):
+        """What `--fw` prints for one record at SITE with these table rows: (site line, stderr)."""
+        with tempfile.TemporaryDirectory() as d:
+            stream, sites = os.path.join(d, "gsp_logs"), os.path.join(d, "sites.tsv")
+            with open(stream, "wb") as f:
+                f.write(CaptureAcrossTeardown.stream((b"LOGRM", ring(8, [SITE, 1_000]))))
+            with open(sites, "w") as f:
+                f.write("# fw_version, site, ...\n" + "".join(row + "\n" for row in rows))
+            out, err = io.StringIO(), io.StringIO()
+            with unittest.mock.patch.multiple(g, SITES_DB=sites, firmware_version=lambda _: "580.0",
+                                              firmware_strings=lambda _: lambda va: None), \
+                    unittest.mock.patch.object(sys, "argv", ["gsp_log_decode.py", stream, "--fw", "fw", "--sites"]), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(g.main(), 0)
+            return out.getvalue().splitlines()[-1], err.getvalue()
+
+    def test_a_row_with_every_column_labels_its_site(self):
+        for row in (self.ROW, self.ROW[:-1] + [""]):  # the evidence may be empty, its column may not be missing
+            line, err = self.decode("\t".join(row))
+            self.assertTrue(line.endswith("  file.c:func [likely]"), line)
+            self.assertNotIn("row ignored", err)
+
+    def test_a_row_with_other_columns_is_reported_and_not_used(self):
+        rows = {"no nargs": "\t".join(self.ROW[:2] + self.ROW[3:]),
+                "tab in the guess": "\t".join(self.ROW[:3] + ["file.c:func", "(format)"] + self.ROW[4:]),
+                "spaces for tabs": "  ".join(self.ROW)}
+        for name, row in rows.items():
+            with self.subTest(name):
+                line, err = self.decode(row)
+                self.assertTrue(line.endswith("  (unidentified)"), line)
+                self.assertIn("sites.tsv:2: row ignored", err)
+
+    def test_the_shipped_table_has_its_columns(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertTrue(g.site_guesses(g.SITES_DB, "580.178.04"))
+        self.assertNotIn("row ignored", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

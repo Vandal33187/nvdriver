@@ -335,21 +335,27 @@ def _elf_sections(elf):
 
 
 SITES_DB = os.path.join(os.path.dirname(__file__), "gsp_log_sites.tsv")
+SITE_COLUMNS = ("fw_version", "site", "nargs", "guess", "confidence", "evidence")
 
 
 def site_guesses(path, version):
     """site VA -> "guess [confidence]" for one firmware version, from the TSV
-    (fw_version, site, nargs, guess, confidence, evidence; '#' starts a comment)."""
+    (SITE_COLUMNS, tab-separated; '#' starts a comment). A row with another number of columns is reported on
+    stderr and left out: its guess and confidence cannot be told apart from its other columns."""
     guesses = {}
     try:
         lines = open(path).read().splitlines()
     except FileNotFoundError:
         return guesses
-    for line in lines:
+    for number, line in enumerate(lines, 1):
         if not line.strip() or line.startswith("#"):
             continue
         cols = line.split("\t")
-        if len(cols) >= 5 and cols[0] == version:
+        if len(cols) != len(SITE_COLUMNS):
+            print(f"gsp_log_decode: {path}:{number}: row ignored: {len(cols)} tab-separated columns, expected "
+                  f"{len(SITE_COLUMNS)} ({', '.join(SITE_COLUMNS)})", file=sys.stderr)
+            continue
+        if cols[0] == version:
             guesses[int(cols[1], 16)] = f"{cols[3]} [{cols[4]}]"
     return guesses
 
