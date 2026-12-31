@@ -10,6 +10,9 @@ import stat
 
 R = Path(__file__).resolve().parent.parent
 HANDLE_OFFSETS = {0x2b: (0, 4, 8), 0x2a: (0, 4), 0x29: (0, 4, 8)}
+# The probe scripts record the node they opened, which tells the two drivers apart.
+ORIGINAL_NODE = "/dev/nvidiactl"
+RUST_NODE = "/dev/nvidia-rsctl"
 
 
 def word(b, offset):
@@ -58,6 +61,10 @@ def compare_records(original, rust, *, original_path="Original capture", rust_pa
         raise SystemExit(f"{original_path}: expected a JSON object")
     if not isinstance(rust, dict):
         raise SystemExit(f"{rust_path}: expected a JSON object")
+    # Two captures of the same driver can match without saying anything about parity.
+    for path, capture, expected in ((original_path, original, ORIGINAL_NODE), (rust_path, rust, RUST_NODE)):
+        if capture.get("node", expected) != expected:
+            raise SystemExit(f"{path}: captured from {capture['node']}, expected {expected}")
     orig_records = original.get("records")
     rust_records = rust.get("records")
     if not isinstance(orig_records, list) or not isinstance(rust_records, list):
