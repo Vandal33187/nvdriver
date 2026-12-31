@@ -349,25 +349,23 @@ pub fn parse_modprobe_overrides(text: &str) -> ManualOverrides {
     out
 }
 
+/// Splits `text` into logical lines the way libkmod does: a backslash-newline is removed without
+/// leaving a space, and any other backslash is dropped in favour of the character after it. Only a
+/// line that starts with `#` is a comment, and that one is skipped for not starting with `options`.
 fn parse_modprobe_into(text: &str, out: &mut ManualOverrides) {
     let mut logical = String::new();
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => {
+                parse_modprobe_logical_line(&logical, out);
+                logical.clear();
+            }
+            '\\' => logical.extend(chars.next().filter(|&next| next != '\n')),
+            _ => logical.push(c),
         }
-        if let Some(cont) = line.strip_suffix('\\') {
-            logical.push_str(cont);
-            logical.push(' ');
-            continue;
-        }
-        logical.push_str(line);
-        parse_modprobe_logical_line(&logical, out);
-        logical.clear();
     }
-    if !logical.is_empty() {
-        parse_modprobe_logical_line(&logical, out);
-    }
+    parse_modprobe_logical_line(&logical, out);
 }
 
 /// Parses an unsigned integer parameter using Linux kernel `kstrtouint(s, 0, ...)` syntax
@@ -718,6 +716,63 @@ options nvidia_rs runtime_engines=1 \
         let ov =
             parse_modprobe_overrides("options nvidia_rs runtime_engines=1\x0bv100_hbm_ndiv=0\n");
         assert!(ov.is_locked(Some("v100_hbm_ndiv"), None, "0000:81:00.0"));
+    }
+
+    #[test]
+    fn modprobe_overrides_join_continued_lines_like_modprobe() {
+        let map = Some("v100_hbm_ndiv_map");
+        let hbm = Some("v100_hbm_ndiv");
+
+        // A list continued at the start of the next line stays one value.
+        let ov = parse_modprobe_overrides(
+            "options nvidia_rs v100_hbm_ndiv_map=0000:81:00.0=74,\\\n0000:82:00.0=78\n",
+        );
+        assert!(ov.is_locked(None, map, "0000:81:00.0"));
+        assert!(ov.is_locked(None, map, "0000:82:00.0"));
+        assert!(!ov.is_locked(None, map, "0000:83:00.0"));
+
+        for (conf, locked) in [
+            ("options nvidia_rs v100_hbm_\\\nndiv=0\n", true),
+            // No newline after the last line, with and without a continuation before it.
+            ("options nvidia_rs v100_hbm_ndiv=0", true),
+            (
+                "options nvidia_rs runtime_engines=1 \\\nv100_hbm_ndiv=0",
+                true,
+            ),
+            // An empty line ends a continued line.
+            (
+                "options nvidia_rs runtime_engines=1 \\\n\nv100_hbm_ndiv=0\n",
+                false,
+            ),
+            (
+                "options nouveau modeset=0 \\\n\noptions nvidia_rs v100_hbm_ndiv=0\n",
+                true,
+            ),
+            // A continued comment comments out the next line too.
+            ("# old: \\\noptions nvidia_rs v100_hbm_ndiv=0\n", false),
+            ("# old:\noptions nvidia_rs v100_hbm_ndiv=0\n", true),
+            // modprobe has no comment after an option: the kernel still gets the parameter.
+            (
+                "options nvidia_rs runtime_engines=1 # hbm \\\nv100_hbm_ndiv=0\n",
+                true,
+            ),
+            // CRLF: the backslash is not in front of the newline, so the line is not continued.
+            (
+                "options nvidia_rs runtime_engines=1 v100_hbm_ndiv=0\r\n",
+                true,
+            ),
+            (
+                "options nvidia_rs runtime_engines=1 \\\r\nv100_hbm_ndiv=0\r\n",
+                false,
+            ),
+            (
+                "options nvidia_rs v100_hbm_ndiv=0 \\\\\noptions nouveau modeset=0\n",
+                true,
+            ),
+        ] {
+            let ov = parse_modprobe_overrides(conf);
+            assert_eq!(ov.is_locked(hbm, None, "0000:81:00.0"), locked, "{conf:?}");
+        }
     }
 
     #[test]
