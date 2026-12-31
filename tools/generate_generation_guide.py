@@ -2,6 +2,8 @@
 """Generate the future-GPU contributor map; no driver or network access."""
 import argparse
 from pathlib import Path
+import posixpath
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +69,44 @@ SCOPE_PATTERNS = (
 )
 
 
+def section_anchors(text):
+    """Fragment ids of Markdown `text`: GitHub's for `#` headings, and explicit `<a id="...">` ones."""
+    anchors, fence = set(), ""
+    for line in text.splitlines():
+        mark = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+            continue
+        if mark:
+            fence = mark[1]
+            continue
+        anchors.update(re.findall(r'<a id="([^"]+)"', line))
+        heading = re.match(r" {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$", line)
+        if heading:
+            title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading[1])
+            slug = anchor = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+            repeat = 0
+            while anchor in anchors:
+                repeat += 1
+                anchor = f"{slug}-{repeat}"
+            anchors.add(anchor)
+    return anchors
+
+
+def check_review_links(root, review):
+    """Refuse a link in `review` whose file or section is gone."""
+    for target in re.findall(r"\]\(([^)\s]+)\)", review):
+        if target.startswith(("https://", "http://")):
+            continue
+        name, _, fragment = target.partition("#")
+        guide = posixpath.normpath(posixpath.join(posixpath.dirname(OUTPUT), name))
+        if not (root / guide).is_file():
+            raise ValueError(f"missing guide: {guide}")
+        if fragment and fragment not in section_anchors((root / guide).read_text(encoding="utf-8")):
+            raise ValueError(f"missing guide section: {guide}#{fragment}")
+
+
 def render(root):
     lines = [
         "# Future-generation GPU contributor map",
@@ -81,8 +121,8 @@ def render(root):
         "For integration, start with [the onboarding guide](COMPOSABLE_HARDWARE_ONBOARDING.md).",
         "",
     ]
-    if not (root / "AGENTS.md").is_file():
-        raise ValueError("missing guide: AGENTS.md")
+    for _, _, _, review, _ in DOMAINS:
+        check_review_links(root, review)
     seen = set()
     selectors = set()
     for domain, role, paths, review, guide in DOMAINS:
