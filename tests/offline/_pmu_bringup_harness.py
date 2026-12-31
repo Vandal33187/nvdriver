@@ -134,8 +134,6 @@ def _run_bounded(
             stdout, stderr = proc.communicate(timeout=timeout)
         except _SigtermInterrupt as exc:
             _stop_group(proc)
-            if callable(on_interrupt):
-                on_interrupt()
             sigterm_exc = exc
             stdout, stderr = None, None
         except BaseException:
@@ -153,6 +151,9 @@ def _run_bounded(
             signal.signal(signal.SIGTERM, prev_handler)
 
     if sigterm_exc is not None:
+        # The default action below ends this process without unwinding any caller's context manager.
+        if callable(on_interrupt):
+            on_interrupt()
         if prev_handler == signal.SIG_DFL:
             os.kill(os.getpid(), signal.SIGTERM)
         elif callable(prev_handler):
@@ -173,7 +174,8 @@ def compile_and_run(source: str, stem: str, *, test_args: tuple[str, ...] = ()) 
         capture_stdout=True,
         on_interrupt=lambda: _cleanup_interrupted_build_dirs(HOST_RLIB_DIR),
     ).stdout.strip()
-    with tempfile.TemporaryDirectory() as tmp:
+    work_dir = tempfile.TemporaryDirectory()
+    with work_dir as tmp:
         path = Path(tmp) / f"{stem}.rs"
         path.write_text(source, encoding="utf-8")
         runner = path.with_suffix("")
@@ -185,5 +187,6 @@ def compile_and_run(source: str, stem: str, *, test_args: tuple[str, ...] = ()) 
             ],
             cwd=ROOT,
             timeout=BUILD_TIMEOUT,
+            on_interrupt=work_dir.cleanup,
         )
-        _run_bounded([runner, *test_args], timeout=RUN_TIMEOUT)
+        _run_bounded([runner, *test_args], timeout=RUN_TIMEOUT, on_interrupt=work_dir.cleanup)
