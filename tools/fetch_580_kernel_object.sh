@@ -20,7 +20,10 @@ ROOT=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/target/stock-$VERSION}
 mkdir -p "$OUT"
 
-check() { [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$DIGEST" ]; }
+# Reads stdin: for a name with a backslash in it, sha256sum puts a backslash before the digest.
+check() { [ "$(sha256sum < "$1" | cut -d' ' -f1)" = "$DIGEST" ]; }
+# One single-quoted shell word, so a printed command can be pasted whatever the path contains.
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 if [ -f "$OUT/nv-kernel.o_binary" ] && check "$OUT/nv-kernel.o_binary"; then
     echo "$OUT/nv-kernel.o_binary already present and verified"
@@ -49,10 +52,12 @@ skip=$(head -n 40 "$RUN" | sed -n 's/^skip=\([0-9][0-9]*\)$/\1/p' | head -n 1)
 
 tmp=$(mktemp -d "$OUT/unpack.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-tail -n +"$skip" "$RUN" | zstd -dc | tar -x -C "$tmp" --no-same-owner "$MEMBER" ||
+# cd instead of tar -C, which reads a backslash in the directory name as an escape.
+tail -n +"$skip" "$RUN" | zstd -dc | (CDPATH='' cd "$tmp" && tar -x --no-same-owner "$MEMBER") ||
     { echo "$RUN: could not unpack $MEMBER" >&2; exit 3; }
 check "$tmp/$MEMBER" ||
     { echo "$RUN: $MEMBER is not the $VERSION object the firmware extractor expects" >&2; exit 4; }
 mv "$tmp/$MEMBER" "$OUT/nv-kernel.o_binary"
 echo "$OUT/nv-kernel.o_binary verified (sha256 $DIGEST)"
-echo "next: python3 \"$ROOT/tools/extract_gv100_firmware.py\" --rm-object \"$OUT/nv-kernel.o_binary\" --family all"
+printf 'next: python3 %s --rm-object %s --family all\n' \
+    "$(quote "$ROOT/tools/extract_gv100_firmware.py")" "$(quote "$OUT/nv-kernel.o_binary")"

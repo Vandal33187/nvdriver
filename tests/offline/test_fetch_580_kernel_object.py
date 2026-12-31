@@ -93,6 +93,29 @@ class FetchKernelObjectPaths(unittest.TestCase):
         self.assertEqual(argv[:2], ["python3", str(self.repo / "tools/extract_gv100_firmware.py")])
         self.assertTrue((self.work / argv[argv.index("--rm-object") + 1]).is_file(), argv)
 
+    def test_backslash_in_the_checkout_path(self):
+        # sha256sum marks such a name with a leading backslash, and tar -C reads the \t as a tab.
+        repo = self.temp / "check\\tout"
+        self.repo.rename(repo)
+        out = repo / "target/stock-580.178.04"
+        self.assert_fetched(self.fetch(script=repo / SCRIPT, RUN_FILE=str(self.installer)), out)
+        again = self.fetch(script=repo / SCRIPT, RUN_FILE="missing")
+        self.assert_fetched(again, out)
+        self.assertIn("already present and verified", again.stdout)
+
+    def test_next_command_is_not_expanded_by_the_shell(self):
+        special = "$HOME $(touch expanded) `touch expanded` \"d\" 's' \\t"
+        repo = self.temp / f"repo {special}"
+        self.repo.rename(repo)
+        proc = self.fetch(f"out {special}", script=repo / SCRIPT, RUN_FILE=str(self.installer))
+        self.assert_fetched(proc, self.work / f"out {special}")
+        command = proc.stdout.partition("next: ")[2]
+        shown = subprocess.run(["sh", "-c", 'python3() { printf "%s\\n" "$@"; }\n' + command], cwd=self.work,
+                               capture_output=True, text=True, check=True, timeout=60).stdout.splitlines()
+        self.assertEqual(shown, [str(repo / "tools/extract_gv100_firmware.py"), "--rm-object",
+                                 f"out {special}/nv-kernel.o_binary", "--family", "all"])
+        self.assertFalse((self.work / "expanded").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
