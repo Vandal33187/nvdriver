@@ -2,7 +2,7 @@
 # Fetches the 580.178.04 nv-kernel.o_binary that tools/extract_gv100_firmware.py needs, for hosts
 # whose installed stock driver is a different version (for example 580.196.07).
 #
-#   sh tools/fetch_580_kernel_object.sh [OUT_DIR]      # default target/stock-580.178.04
+#   sh tools/fetch_580_kernel_object.sh [OUT_DIR]      # default target/stock-580.178.04 in this repository
 #   python3 tools/extract_gv100_firmware.py --rm-object OUT_DIR/nv-kernel.o_binary --family all
 #
 # It downloads NVIDIA's installer, or uses RUN_FILE=/path/to/NVIDIA-Linux-x86_64-580.178.04.run,
@@ -15,8 +15,9 @@ DIGEST=5269a23ffba19a17fe16f076463e7ad4151254659441d1711bee6c6221ff6f4b
 RUN_NAME=NVIDIA-Linux-x86_64-$VERSION.run
 URL=${URL:-https://us.download.nvidia.com/XFree86/Linux-x86_64/$VERSION/$RUN_NAME}
 MEMBER=kernel/nvidia/nv-kernel.o_binary
-cd "$(dirname "$0")/.."
-OUT=${1:-target/stock-$VERSION}
+# No cd to the repository: a relative OUT_DIR or RUN_FILE belongs to the caller's directory.
+ROOT=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+OUT=${1:-$ROOT/target/stock-$VERSION}
 mkdir -p "$OUT"
 
 check() { [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$DIGEST" ]; }
@@ -54,4 +55,4 @@ check "$tmp/$MEMBER" ||
     { echo "$RUN: $MEMBER is not the $VERSION object the firmware extractor expects" >&2; exit 4; }
 mv "$tmp/$MEMBER" "$OUT/nv-kernel.o_binary"
 echo "$OUT/nv-kernel.o_binary verified (sha256 $DIGEST)"
-echo "next: python3 tools/extract_gv100_firmware.py --rm-object $OUT/nv-kernel.o_binary --family all"
+echo "next: python3 \"$ROOT/tools/extract_gv100_firmware.py\" --rm-object \"$OUT/nv-kernel.o_binary\" --family all"
