@@ -265,5 +265,64 @@ class TestAdaTrialEarlyStop(unittest.TestCase):
         self.assertEqual(self.stop(f"{function}\ndie_disarmed reason"), (1, "stopped: reason\n"))
 
 
+class TestAdaTrialReport(unittest.TestCase):
+    """`report` shows and packs the run that started last, whatever the time zone did in between."""
+
+    SYDNEY = "AEST-10AEDT,M10.1.0,M4.1.0/3"  # POSIX rules, so the test needs no time zone database
+    CLOCK_CHANGE = 1806768000  # 2027-04-03 16:00:00 UTC: 03:00 AEDT becomes 02:00 AEST
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.prep = self.base / "nvrs-ada"
+
+    def add_run(self, directory, text):
+        directory.mkdir(parents=True)
+        (directory / "summary.txt").write_text(f"{text}\n")
+        for name in ("finished", "config"):
+            (directory / name).touch()
+
+    def start_run(self, epoch, zone, text):
+        """Names a run directory with the script's own assignment, at that time and in that zone."""
+        assignment = re.search(r"(?m)^ *(RUN=\$PREP/run-.*)$", SCRIPT.read_text()).group(1)
+        stub = f'date() {{ command date -d @{epoch} "$@"; }}'
+        result = subprocess.run(["bash", "-c", f'set -u\n{stub}\n{assignment}\nprintf %s "$RUN"'],
+                                env=dict(os.environ, PREP=str(self.prep), TZ=zone), capture_output=True, text=True,
+                                check=True, timeout=SUBPROCESS_TIMEOUT)
+        run = Path(result.stdout)
+        self.add_run(run, text)
+        return run
+
+    def assert_reported(self, run, text):
+        env = {k: v for k, v in os.environ.items() if k not in ("GSP_RM", "VULKAN")}
+        result = subprocess.run(["bash", str(SCRIPT), "report"], env=dict(env, NVRS_BASE=str(self.base)),
+                                capture_output=True, text=True, check=False, timeout=SUBPROCESS_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[:2], [f"run: {run}", text])
+        self.assertEqual([p.name for p in self.prep.glob("*.tar.gz")], [f"{run.name}.tar.gz"])
+
+    def test_the_last_run_is_reported_after_daylight_saving_ends(self):
+        self.start_run(self.CLOCK_CHANGE - 1800, self.SYDNEY, "result=pass")
+        last = self.start_run(self.CLOCK_CHANGE, self.SYDNEY, "result=fail")
+        self.assert_reported(last, "result=fail")
+
+    def test_the_last_run_is_reported_after_a_move_to_another_zone(self):
+        self.start_run(self.CLOCK_CHANGE, "NZST-12", "result=pass")
+        last = self.start_run(self.CLOCK_CHANGE + 3600, "PST8", "result=fail")
+        self.assert_reported(last, "result=fail")
+
+    def test_a_new_run_is_reported_before_one_with_a_local_time_name(self):
+        self.add_run(self.prep / "run-20270405-060000", "result=pass")  # 20:00 UTC on April 4, by an older version
+        last = self.start_run(self.CLOCK_CHANGE + 28 * 3600 + 1800, self.SYDNEY, "result=fail")
+        self.assert_reported(last, "result=fail")
+
+    def test_runs_with_local_time_names_alone_are_still_found(self):
+        self.add_run(self.prep / "run-20261209-155907", "result=pass")
+        last = self.prep / "run-20261210-090000"
+        self.add_run(last, "result=fail")
+        self.assert_reported(last, "result=fail")
+
+
 if __name__ == "__main__":
     unittest.main()

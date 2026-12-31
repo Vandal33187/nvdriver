@@ -1140,7 +1140,7 @@ $holders"
 
 nvidia_rs trial on $BDF ($(cfg DEVID)), kernel $krel, module $PREP/nvidia_rs.ko as checked (copy: $KO; git $(cfg GIT_REV)).
 After you type YES the text console is switched off: the screen freezes or goes dark and stays so.
-All results go to $PREP/run-<time>/. At the end, or when a step hangs, the machine restarts by
+All results go to $PREP/run-<UTC time>/. At the end, or when a step hangs, the machine restarts by
 itself (sysrq: sync, read-only remount, restart). Worst case about $(worst_case_minutes) minutes; if nothing has
 happened after that, press the reset button. Then boot normally and run: bash $SELF report
 EOF
@@ -1155,7 +1155,8 @@ EOF
     [ $(( t_now & ~TAINT0 & TAINT_STOP_MASK )) -eq 0 ] && [ -z "${stuck_now// /}" ] \
         || die "kernel unhealthy since the checks (tainted $t_now, was $TAINT0; stuck [${stuck_now}]); not starting"
 
-    RUN=$PREP/run-$(date +%Y%m%d-%H%M%S)
+    # UTC: `report` takes the newest run by name, and local time repeats an hour when daylight saving ends
+    RUN=$PREP/run-$(date -u +%Y%m%dT%H%M%SZ)
     # private until finish hands it to the preparing user (chown): root's kernel log stream goes into it
     mkdir -m 0700 "$RUN" || die "cannot create $RUN"
     NS=(unshare --mount --propagation private bash "$SELF" __ns "$RUN" "$BDF")
@@ -1367,8 +1368,9 @@ vulkan_stage() { # vulkan_stage STAGEDIR
 }
 
 report() {
-    local run
-    run=$(ls -d "$PREP"/run-*/ 2>/dev/null | tail -n 1)
+    local run="" d
+    # the newest run: UTC names last, because a local-time name from an older version of this script can sort after them
+    for d in "$PREP"/run-*/ "$PREP"/run-*Z/; do [ ! -d "$d" ] || run=$d; done
     run=${run%/}
     [ -n "$run" ] || die "no run directory under $PREP"
     echo "run: $run"
