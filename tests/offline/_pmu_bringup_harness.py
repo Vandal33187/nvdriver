@@ -152,13 +152,15 @@ def _run_bounded(
 
     if sigterm_exc is not None:
         # The default action below ends this process without unwinding any caller's context manager.
-        if callable(on_interrupt):
-            on_interrupt()
-        if prev_handler == signal.SIG_DFL:
-            os.kill(os.getpid(), signal.SIGTERM)
-        elif callable(prev_handler):
-            prev_handler(sigterm_exc.signum, sigterm_exc.frame)
-        raise SystemExit(128 + signal.SIGTERM)
+        try:
+            if callable(on_interrupt):
+                on_interrupt()
+        finally:  # an error in the cleanup must not replace the signal
+            if prev_handler == signal.SIG_DFL:
+                os.kill(os.getpid(), signal.SIGTERM)
+            elif callable(prev_handler):
+                prev_handler(sigterm_exc.signum, sigterm_exc.frame)
+            raise SystemExit(128 + signal.SIGTERM)
 
     assert proc is not None
     if proc.returncode != 0:
