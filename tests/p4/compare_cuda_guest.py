@@ -6,7 +6,10 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from evidence_json import loads  # noqa: E402
 
 SEEDS = (317735713, 3630928240)
 STEPS = ("nvidia-smi", *(f"native-hello-{seed}" for seed in SEEDS),
@@ -23,20 +26,9 @@ def unique(matches, description):
         raise ValueError(f"Expected one {description}, found {len(values)}")
     return values[0]
 
-def reject_duplicate_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-def reject_json_constant(value):
-    raise ValueError(f"Invalid JSON constant: {value}")
-
 def workload_json(lines, label):
     line = unique((line.lstrip() for line in lines if line.lstrip().startswith("{")), f"{label} JSON result")
-    data = json.loads(line, object_pairs_hook=reject_duplicate_keys, parse_constant=reject_json_constant)
+    data = loads(line)
     if not isinstance(data, dict) or data.get("passed") is not True:
         raise ValueError(f"{label} did not report success")
     return data
