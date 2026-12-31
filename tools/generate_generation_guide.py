@@ -112,17 +112,21 @@ def section_anchors(text):
     return anchors
 
 
-def check_review_links(root, review):
-    """Refuse a link in `review` whose file or section is gone."""
+def check_review_links(root, review, document):
+    """Refuse a link in `review` whose file or section is gone; `document` is the map as rendered now."""
     for quoted, bare in re.findall(r"\]\(\s*(?:<([^<>]*)>|([^)\s]+))", review):
         target = quoted or bare
         if target.startswith(("https://", "http://")):
             continue
         name, fragment = map(unquote, target.partition("#")[::2])
-        guide = posixpath.normpath(posixpath.join(posixpath.dirname(OUTPUT), name))
-        if not (root / guide).is_file():
+        # GitHub resolves a leading slash from the repository root, and a lone fragment in the page itself.
+        base = "" if name.startswith("/") else posixpath.dirname(OUTPUT)
+        guide = posixpath.normpath(posixpath.join(base, name.lstrip("/"))) if name else OUTPUT
+        if guide != OUTPUT and (guide.startswith("../") or not (root / guide).is_file()):
             raise ValueError(f"missing guide: {guide}")
-        if fragment and fragment not in section_anchors((root / guide).read_text(encoding="utf-8")):
+        # The map on disk may be stale or absent, so its own sections come from the new text.
+        if fragment and fragment not in section_anchors(
+                document if guide == OUTPUT else (root / guide).read_text(encoding="utf-8")):
             raise ValueError(f"missing guide section: {guide}#{fragment}")
 
 
@@ -140,8 +144,6 @@ def render(root):
         "For integration, start with [the onboarding guide](COMPOSABLE_HARDWARE_ONBOARDING.md).",
         "",
     ]
-    for _, _, _, review, _ in DOMAINS:
-        check_review_links(root, review)
     seen = set()
     selectors = set()
     for domain, role, paths, review, guide in DOMAINS:
@@ -180,7 +182,10 @@ def render(root):
         for source in root.glob(pattern):
             if source.is_file() and source.relative_to(root).as_posix() not in seen:
                 raise ValueError(f"unmapped source: {source.relative_to(root)}")
-    return "\n".join(lines)
+    document = "\n".join(lines)
+    for _, _, _, review, _ in DOMAINS:
+        check_review_links(root, review, document)
+    return document
 
 
 def main(argv=None, root=ROOT):

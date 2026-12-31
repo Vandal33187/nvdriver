@@ -103,13 +103,47 @@ class ContributorMap(unittest.TestCase):
         for link in ('../AGENTS.md "Rules"', "../%41GENTS.md#rules", "<../AGENTS.md#rules>", "a%20b.md#caf%C3%A9",
                      "https://example.com/%41 'title'"):
             with self.subTest(link=link):
-                GUIDE.check_review_links(self.root, f"See [it]({link}).")
+                GUIDE.check_review_links(self.root, f"See [it]({link}).", "")
         for link, error in (('gone.md "title"', "missing guide: docs/gone.md"),
                             ("../AGENTS.md#gone 'title'", "missing guide section: AGENTS.md#gone"),
                             ("<gone.md>", "missing guide: docs/gone.md"),
                             ("gone%2Emd", "missing guide: docs/gone.md")):
             with self.subTest(link=link), self.assertRaisesRegex(ValueError, f"^{error}$"):
-                GUIDE.check_review_links(self.root, f"See [it]({link}).")
+                GUIDE.check_review_links(self.root, f"See [it]({link}).", "")
+
+    def render_with_link(self, link):
+        first, *rest = GUIDE.DOMAINS
+        with patch.object(GUIDE, "DOMAINS", ((*first[:3], f"See [it]({link}).", first[4]), *rest)):
+            return GUIDE.render(self.root)
+
+    def test_review_links_from_the_repository_root(self):
+        self.make("docs/a b.md")
+        for link in ("/AGENTS.md", "%2FAGENTS.md", "/docs/a%20b.md", "/docs/../AGENTS.md"):
+            with self.subTest(link=link):
+                self.render_with_link(link)
+        # A file outside the checkout never satisfies a link, by its absolute path or by climbing out.
+        with tempfile.TemporaryDirectory(dir=self.root.parent) as outside:
+            stray = Path(outside, "stray.md")
+            stray.write_text("# Stray\n", encoding="utf-8")
+            climb = f"../../{stray.parent.name}/stray.md"
+            for link in (stray.as_posix(), climb, climb.replace("/", "%2F"), "/gone.md"):
+                with self.subTest(link=link), self.assertRaisesRegex(ValueError, "^missing guide: "):
+                    self.render_with_link(link)
+
+    def test_review_links_into_the_map_itself(self):
+        name = Path(GUIDE.OUTPUT).name
+        links = ("#qualification", f"{name}#qualification", f"/{GUIDE.OUTPUT}#qualification", name)
+        # The sections come from the new text: a missing or stale map on disk changes nothing.
+        for on_disk in (None, "# Gone\n"):
+            if on_disk:
+                self.output.write_text(on_disk, encoding="utf-8")
+            for link in links:
+                with self.subTest(link=link, on_disk=on_disk):
+                    self.assertIn(f"See [it]({link}).", self.render_with_link(link))
+            for link in ("#gone", f"{name}#gone"):
+                with self.subTest(link=link, on_disk=on_disk), self.assertRaisesRegex(
+                        ValueError, f"^missing guide section: {GUIDE.OUTPUT}#gone$"):
+                    self.render_with_link(link)
 
     def test_module_family_moves_and_additions(self):
         initial = self.generate()
