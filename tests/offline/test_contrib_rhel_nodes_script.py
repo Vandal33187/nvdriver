@@ -19,6 +19,15 @@ def extract_initstate_block(script_text: str) -> str:
     return m.group(1)
 
 
+def extract_gpu_alias_block(script_text: str) -> str:
+    m = re.search(
+        r"(mkdir -p /dev/char\n.*?\ndone < <\([^\n]*nvidia-rs-rmapi-gpu[^\n]*\))", script_text, re.DOTALL
+    )
+    if m is None:
+        raise AssertionError("GPU alias block not found in nodes.sh")
+    return m.group(1)
+
+
 class TestContribRhelNodesScript(unittest.TestCase):
     def test_bash_syntax_is_valid(self):
         proc = subprocess.run(
@@ -58,6 +67,28 @@ class TestContribRhelNodesScript(unittest.TestCase):
                 timeout=SUBPROCESS_TIMEOUT,
             ).splitlines()
             self.assertEqual(out, [f"nvidia-rs-rmapi-gpu{idx}" for idx in range(13)])
+
+    def test_gpu_aliases_keep_each_nodes_own_number(self):
+        block = extract_gpu_alias_block(SCRIPT.read_text())
+        # GPU 0 (or another one) can be missing while the GPUs after it keep their numbers.
+        for minors in ([0, 1, 2], [1, 2], [0, 2, 10]):
+            with self.subTest(minors=minors), tempfile.TemporaryDirectory() as td:
+                dev = Path(td) / "dev"
+                dev.mkdir()
+                for minor in minors:
+                    (dev / f"nvidia-rs-rmapi-gpu{minor}").write_text("")
+                proc = subprocess.run(
+                    ["bash", "-u", "-c", block.replace("/dev/", f"{dev}/")],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=SUBPROCESS_TIMEOUT,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                aliases = {p.name: os.readlink(p) for p in dev.iterdir() if p.is_symlink()}
+                self.assertEqual(aliases, {f"nvidia{n}": f"nvidia-rs-rmapi-gpu{n}" for n in minors})
+                chars = {p.name: os.readlink(p) for p in (dev / "char").iterdir()}
+                self.assertEqual(chars, {f"195:{n}": f"../nvidia{n}" for n in minors})
 
     def test_atomic_initstate_update_and_modprobe_mask_guard(self):
         text = SCRIPT.read_text()

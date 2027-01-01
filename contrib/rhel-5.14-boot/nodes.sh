@@ -84,13 +84,14 @@ ln -sfn nvidia-rs-rmapi-ctl /dev/nvidiactl
 
 rm -f /dev/nvidia[0-9]* /dev/char/195:[0-9]*
 mkdir -p /dev/char
-i=0
+# /dev/nvidiaN must be the GPU whose "Device Minor" is N. The numbers can have a
+# gap (a removed GPU), so take each one from the node's name instead of counting.
 while IFS= read -r n; do
   [ -e "$n" ] || continue
+  i=${n##*-gpu}
   chmod 0666 "$n" 2>/dev/null || true
   ln -sfn "$(basename "$n")" "/dev/nvidia$i"
   ln -sfn "../nvidia$i" "/dev/char/195:$i"
-  i=$((i+1))
 done < <(printf '%s\n' /dev/nvidia-rs-rmapi-gpu* | sort -V)
 ln -sfn ../nvidiactl /dev/char/195:255
 
