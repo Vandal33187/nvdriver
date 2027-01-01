@@ -120,7 +120,10 @@ def main() -> int:
     if vulkan_device is not None:
         cmd.extend(["--device", vulkan_device])
     try:
-        proc = subprocess.run(cmd, check=False, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+        # The token limit can cut a character in half. Escape the partial bytes
+        # so that outputs that differ only there keep different digests.
+        proc = subprocess.run(cmd, check=False, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                              encoding="utf-8", errors="backslashreplace", timeout=180)
     except subprocess.TimeoutExpired as exc:
         print(json.dumps({"passed": False, "error": f"llama-completion timed out after {exc.timeout}s"}))
         return 1

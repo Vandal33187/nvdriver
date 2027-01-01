@@ -473,6 +473,36 @@ class TestLlamaAndPerfBench(unittest.TestCase):
             self.assertFalse(payload["passed"])
             self.assertIn("not found", payload["error"])
 
+    def test_llama_parity_reports_output_cut_inside_a_character(self):
+        text = "GPUs run many multiply-adds at once \u2014 in parallel "
+        stub = (f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "sys.stderr.write('load_tensors: offloaded 25/25 layers to GPU\\n'\n"
+                "                 'load_tensors: CUDA0 model buffer size = 68.25 MiB\\n')\n"
+                "sys.stdout.buffer.write(bytes.fromhex(os.environ['COMPLETION_HEX']))\n")
+        with tempfile.TemporaryDirectory() as td:
+            binary = Path(td) / "llama-completion"
+            binary.write_text(stub, encoding="utf-8")
+            binary.chmod(0o755)
+            model = Path(td) / "model.gguf"
+            model.touch()
+            env = {name: value for name, value in os.environ.items() if name != "LLAMA_VULKAN_DEVICE"}
+            env.update(LLAMA_COMPLETION=str(binary), LLAMA_MODEL=str(model))
+            digests = set()
+            for tail, shown in ((b"", ""), (b"\xf0\x9f\x9a", r"\xf0\x9f\x9a"), (b"\xe2\x82", r"\xe2\x82")):
+                with self.subTest(tail=tail):
+                    proc = subprocess.run(
+                        [sys.executable, str(REPO / "tools/llama_cpp_parity.py")],
+                        check=False, capture_output=True, text=True, timeout=30,
+                        env={**env, "COMPLETION_HEX": (text.encode() + tail).hex()},
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    payload = json.loads(proc.stdout)
+                    self.assertTrue(payload["passed"])
+                    self.assertEqual(payload["output_text"], (text + shown).strip())
+                    digests.add(payload["output_digest"])
+            self.assertEqual(len(digests), 3)
+
     def test_sample_gpu_registers_validates_args(self):
         mod = _load_tool("sample_gpu_registers")
         with self.assertRaises(SystemExit):
