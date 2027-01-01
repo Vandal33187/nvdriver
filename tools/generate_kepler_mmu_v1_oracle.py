@@ -25,9 +25,11 @@ import subprocess
 import sys
 import tempfile
 
+from _kepler470_source import default_470_path
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_PATH = REPO_ROOT / "src/nvidia/src/mmu/kepler_mmu_v1_vectors.rs"
-DEFAULT_UVM_DIR = Path("/mnt/工作/nvdriver/tmp/470extract/kernel/nvidia-uvm")
+DEFAULT_UVM_DIR = default_470_path("nvidia-uvm")
 UVM_DIR_ENV = "NV_RS_470_UVM_SRC"
 EXPECTED_C_SHA256 = "a16a267691114ed45a6e96e39481d54abca6d9f0f548c1e662263711bc27e700"
 EXPECTED_DEV_MMU_SHA256 = "6e2a52b9e5c8f9e918961c68f41039a7d2482ec5f8f668863e4182fd32fdbe78"
@@ -727,7 +729,11 @@ def render_rust(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--uvm-dir", default=None, help="path to 470 nvidia-uvm source dir")
+    parser.add_argument(
+        "--uvm-dir",
+        default=None,
+        help="path to 470 nvidia-uvm source dir (default: tmp/470extract/kernel/nvidia-uvm in this checkout)",
+    )
     parser.add_argument("--check", action="store_true", help="byte-compare committed vectors; exit 2 if 470 source missing")
     args = parser.parse_args(argv)
 
