@@ -1944,6 +1944,15 @@ class LlamaBenchTest(unittest.TestCase):
             with self.assertRaisesRegex(llm.Skip, "Vulkan ICD"):
                 llm.choose_device("vulkan", gpu, "", 1100 * llm.MIB)
 
+    def test_low_vram_skip_never_reads_as_enough_memory(self):
+        weights = 2000 * llm.MIB + 300 * 1024
+        needed = weights + llm.VRAM_HEADROOM
+        llm.enough_vram(needed, weights)
+        for free, shown in ((needed - 1, 2512), (2512 * llm.MIB, 2512), (2512 * llm.MIB - 1, 2511)):
+            with self.subTest(free=free), self.assertRaisesRegex(
+                    llm.Skip, rf"^only {shown} MiB GPU memory free\. Need about 2513 MiB "):
+                llm.enough_vram(free, weights)
+
     def test_vulkan_device_prefers_unique_full_name(self):
         gpu = {"device_name": "NVIDIA GeForce RTX 3060"}
         base = "Vulkan0: GeForce RTX 3060 (8192 MiB, 7200 MiB free)\n"

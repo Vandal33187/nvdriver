@@ -530,7 +530,8 @@ def parse_llama_bench(payload, reps):
 def enough_vram(free, weights):
     needed = weights + VRAM_HEADROOM
     if free < needed:
-        raise Skip(f"only {free / MIB:.0f} MiB GPU memory free. Need about {needed / MIB:.0f} MiB "
+        # Round free down and needed up, so that a shortage under 1 MiB does not read as enough.
+        raise Skip(f"only {free // MIB} MiB GPU memory free. Need about {-(-needed // MIB)} MiB "
                    "for the model, KV cache and working buffers")
 
 
