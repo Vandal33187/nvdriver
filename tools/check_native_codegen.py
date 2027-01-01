@@ -76,17 +76,19 @@ def main(argv=None) -> None:
         undefined_symbols = _run('nm', '-u', str(snapshot)).splitlines()
         object_sha256 = hashlib.sha256(snapshot.read_bytes()).hexdigest()
 
-    fn = ''
-    frames = {}
+    # One entry per disassembled function: -C prints distinct functions with the same name.
+    frames = []
     for line in assembly.splitlines():
         match = re.search(r'^[0-9a-f]+ <(.+)>:$', line)
         if match:
-            fn = match[1]
+            frames.append([match[1], 0])
         match = re.search(r'\bsub\s+\$0x([0-9a-f]+),%rsp', line)
         if match:
-            frames[fn] = frames.get(fn, 0) + int(match[1], 16)
+            frames[-1][1] += int(match[1], 16)
         if re.search(r'\bpush\s', line):
-            frames[fn] = frames.get(fn, 0) + 8
+            frames[-1][1] += 8
+    largest = sorted((frame for frame in frames if frame[1]), key=lambda frame: frame[1], reverse=True)[:20]
+    largest_bytes = largest[0][1] if largest else 0
 
     defined_names = {parts[-1] for line in symbols.splitlines() if (parts := line.split())}
     entrypoints = options.entrypoint or ['NV_RS_AUDIT_' + n for n in REQUIRED]
@@ -94,15 +96,15 @@ def main(argv=None) -> None:
         'actual_constructor_and_payload_roots_present': all(name in defined_names for name in entrypoints),
         'no_unsupported_GOT_relocations': 'GOT' not in relocations,
         'no_SIMD_x87_registers': not re.search(r'%(?:[xyz]mm\d+|mm\d+|st(?:\(|\b))', assembly),
-        'bounded_fixed_function_stack': max(frames.values(), default=0) <= 1024,
+        'bounded_fixed_function_stack': largest_bytes <= 1024,
         'no_dynamic_RSP_subtraction': not re.search(r'\bsub\s+%[^,]+,%rsp', assembly),
         'no_unwind_sections': not re.search(r'\.eh_frame|\.gcc_except_table', sections),
     }
     report = {
         'passed': all(checks.values()),
         'checks': checks,
-        'largest_conservative_function_stack_bytes': max(frames.values(), default=0),
-        'largest_functions': sorted(frames.items(), key=lambda item: item[1], reverse=True)[:20],
+        'largest_conservative_function_stack_bytes': largest_bytes,
+        'largest_functions': largest,
         'object_sha256': object_sha256,
         'undefined_symbols': undefined_symbols,
         'scope': (
