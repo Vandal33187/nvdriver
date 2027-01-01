@@ -2,20 +2,23 @@
 
 from pathlib import Path
 import re
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from gsp_rpc_profile import mask  # noqa: E402
+
 KERNEL_OPEN = ROOT / "kernel-open"
 WQ_HEADER = KERNEL_OPEN / "nvidia/nv_rs_wq.h"
 
-_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 _DEPRECATED_WQ_RE = re.compile(r"\b(system_wq|system_unbound_wq)\b")
 
 
-def strip_c_comments(text: str) -> str:
-    text = _BLOCK_COMMENT_RE.sub("", text)
-    return _LINE_COMMENT_RE.sub("", text)
+def deprecated_wq_uses(source: str) -> list[tuple[int, str]]:
+    """(line, name) of each deprecated workqueue in the code of `source`; comments and literals do not count."""
+    code = mask(source)  # same length and line breaks as `source`, so the lines are those of the file
+    return [(code.count("\n", 0, m.start()) + 1, m.group(1)) for m in _DEPRECATED_WQ_RE.finditer(code)]
 
 
 class WorkqueueCompatTests(unittest.TestCase):
@@ -37,17 +40,31 @@ class WorkqueueCompatTests(unittest.TestCase):
                 or path == WQ_HEADER
             ):
                 continue
-            stripped = strip_c_comments(path.read_text(encoding="utf-8"))
-            for match in _DEPRECATED_WQ_RE.finditer(stripped):
-                line = stripped.count("\n", 0, match.start()) + 1
-                rel = path.relative_to(ROOT)
-                offenders.append(f"{rel}:{line}: {match.group(1)}")
+            rel = path.relative_to(ROOT)
+            for line, name in deprecated_wq_uses(path.read_text(encoding="utf-8")):
+                offenders.append(f"{rel}:{line}: {name}")
         self.assertEqual(
             offenders,
             [],
             "Use NV_RS_SYSTEM_PERCPU_WQ / NV_RS_SYSTEM_DFL_WQ from nv_rs_wq.h:\n"
             + "\n".join(offenders),
         )
+
+    def test_reported_line_counts_the_lines_of_comments(self) -> None:
+        source = (
+            "/* SPDX header\n"
+            " * that names system_wq\n"
+            " */\n"
+            "#include <linux/workqueue.h>\n"
+            "// system_unbound_wq in a line comment\n"
+            "static void f(void) /* one line */\n"
+            "{\n"
+            "\tqueue_work(system_wq, &w);\n"
+            "\t/* two\n"
+            "\t * lines */ queue_work(system_unbound_wq, &w);\n"
+            "}\n"
+        )
+        self.assertEqual(deprecated_wq_uses(source), [(8, "system_wq"), (10, "system_unbound_wq")])
 
     def test_vm_build_scripts_copy_shared_wq_header(self) -> None:
         for rel in ("tools/vm/build_guest_test.sh", "tools/vm/test_acpi_psr.sh"):
