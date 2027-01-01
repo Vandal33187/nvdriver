@@ -27,8 +27,9 @@ def binding(device):
 
 
 def resolve_libcuda(linkage):
-    match = re.search(r"libcuda\.so\.1 => (\S+)", linkage)
-    if match is None or match.group(1) == "not":
+    # ldd does not quote the path, which may hold spaces; only the load address ends it.
+    match = re.search(r"libcuda\.so\.1 => (.+) \(0x[0-9a-f]+\)$", linkage, re.MULTILINE)
+    if match is None:
         return None
     library = Path(match.group(1)).resolve()
     return library if library.is_file() else None

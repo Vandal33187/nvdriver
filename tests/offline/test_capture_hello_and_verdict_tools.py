@@ -120,6 +120,23 @@ class TestRunNativeHello(unittest.TestCase):
         self.assertIsNone(mod.resolve_libcuda("\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6\n"))
         self.assertIsNone(mod.resolve_libcuda("\tlibcuda.so.1 => not found\n"))
 
+    def test_libcuda_path_with_spaces_is_not_cut_short(self) -> None:
+        mod = load_module("run_native_hello", "tools/run_native_hello.py")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            for name in ("plain", "stock 580", "stock 580 (copy)"):
+                library = root / name / "libcuda.so.1"
+                library.parent.mkdir()
+                library.touch()
+                linkage = ("\tlinux-vdso.so.1 (0x00007fff2b5f2000)\n"
+                           f"\tlibcuda.so.1 => {library} (0x00007f0fcfddb000)\n"
+                           "\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f0fcfa00000)\n")
+                with self.subTest(directory=name):
+                    self.assertEqual(mod.resolve_libcuda(linkage), library)
+            # A file at the path cut at its first space must not be reported instead.
+            (root / "stock").touch()
+            self.assertEqual(mod.resolve_libcuda(linkage), library)
+
     def test_main_refuses_unbound_device_cleanly(self) -> None:
         mod = load_module("run_native_hello", "tools/run_native_hello.py")
         with self.assertRaises(SystemExit) as ctx:
