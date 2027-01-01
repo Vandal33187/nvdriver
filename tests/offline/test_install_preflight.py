@@ -1331,6 +1331,46 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("Scope:", out)
         self.assertNotIn("{", out)
 
+    def test_summary_does_not_report_unread_state_as_absent(self):
+        self._add_pci_dev("0000:01:00.0", "0x10de", "0x2702", "0x030000", "nvidia")
+        self.put(self.etc, "modprobe.d/nvdriver.conf", "blacklist nvidia\n")
+        self.put(self.etc, "modules-load.d/nvdriver.conf", "nvidia_rs\n")
+        self.put(self.fw, "nvidia/580.178.04/gsp_ga10x.bin")
+        pci, policy, firmware = (
+            "NVIDIA PCI Functions (1):",
+            "Boot Policy: mode=autoload blacklists_stock=True autoloads_nvidia_rs=True",
+            "Firmware: 1 inventoried file(s)",
+        )
+        readable = preflight.format_summary(self.report()).splitlines()
+        for line in (pci, policy, firmware):
+            self.assertIn(line, readable)
+
+        original = preflight.directory_entries
+        for unread, expected in (
+            (self.sys / "bus/pci/devices",
+             ("NVIDIA PCI Functions (0 found, enumeration incomplete):", policy, firmware)),
+            (self.etc / "modprobe.d",
+             (pci, "Boot Policy: mode=unverified blacklists_stock=unknown autoloads_nvidia_rs=True", firmware)),
+            (self.etc / "modules-load.d",
+             (pci, "Boot Policy: mode=unverified blacklists_stock=True autoloads_nvidia_rs=unknown", firmware)),
+            (self.fw / "nvidia",
+             (pci, policy, "Firmware: 0 inventoried file(s), some directories could not be read")),
+        ):
+            def entries(path, unread=unread):
+                return ([], "inaccessible") if path == unread else original(path)
+            with self.subTest(unread=unread.relative_to(self.root).as_posix()), \
+                    mock.patch.object(preflight, "directory_entries", side_effect=entries):
+                summary = preflight.format_summary(self.report()).splitlines()
+                for line in expected:
+                    self.assertIn(line, summary)
+
+    def test_summary_reports_read_but_empty_state_as_absent(self):
+        (self.sys / "bus/pci/devices").mkdir(parents=True)
+        summary = preflight.format_summary(self.report()).splitlines()
+        self.assertIn("NVIDIA PCI Functions (0):", summary)
+        self.assertIn("Boot Policy: mode=unconfigured blacklists_stock=False autoloads_nvidia_rs=False", summary)
+        self.assertIn("Firmware: 0 inventoried file(s)", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

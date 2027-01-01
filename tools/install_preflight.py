@@ -829,6 +829,10 @@ def select_kernel_output(release, explicit=None, environ=None):
     return Path(selected) if selected else None
 
 
+def firmware_incomplete(firmware):
+    return any(state in ("inaccessible", "unavailable") for state in firmware.get("visibility", {}).values())
+
+
 def collect(release, output, sys_root=Path("/sys"),
             firmware_root=Path("/lib/firmware"), which=None,
             etc_root=Path("/etc"), policy_roots=None):
@@ -970,8 +974,7 @@ def collect(release, output, sys_root=Path("/sys"),
             "nvidia_rs load behavior is unverified"
         )
     firmware = firmware_inventory(firmware_root, release)
-    if any(state in ("inaccessible", "unavailable")
-           for state in firmware["visibility"].values()):
+    if firmware_incomplete(firmware):
         warnings.append("Firmware inventory incomplete; some directories could not be read")
     return {
         "schema": 1, "running_kernel": platform.release(), "target_kernel": release,
@@ -1013,7 +1016,8 @@ def format_summary(report):
 
     pci = report.get("pci", {})
     funcs = pci.get("nvidia_functions", [])
-    lines.append(f"NVIDIA PCI Functions ({len(funcs)}):")
+    incomplete = "" if pci.get("identification_complete") else " found, enumeration incomplete"
+    lines.append(f"NVIDIA PCI Functions ({len(funcs)}{incomplete}):")
     for dev in funcs:
         iommu = dev.get("iommu", {})
         group = iommu.get("group")
@@ -1033,14 +1037,17 @@ def format_summary(report):
         )
 
     policy = report.get("boot_policy", {})
+    # A rule not seen is only absent when every policy file was read.
+    not_seen = "unknown" if policy.get("unreadable", True) else False
     lines.append(
         f"Boot Policy: mode={policy.get('mode', 'unknown')} "
-        f"blacklists_stock={policy.get('blacklists_stock_nvidia', False)} "
-        f"autoloads_nvidia_rs={policy.get('autoloads_nvidia_rs', False)}"
+        f"blacklists_stock={policy.get('blacklists_stock_nvidia') or not_seen} "
+        f"autoloads_nvidia_rs={policy.get('autoloads_nvidia_rs') or not_seen}"
     )
 
     fw = report.get("firmware", {})
-    lines.append(f"Firmware: {len(fw.get('files', []))} inventoried file(s)")
+    unread = ", some directories could not be read" if firmware_incomplete(fw) else ""
+    lines.append(f"Firmware: {len(fw.get('files', []))} inventoried file(s){unread}")
 
     blockers = report.get("observed_build_blockers", [])
     lines.append(f"Observed Build Blockers ({len(blockers)}):")
