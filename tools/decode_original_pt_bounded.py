@@ -3,10 +3,13 @@
 import argparse
 import collections
 import json
+import os
 from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
+import tempfile
 import time
 
 SYMBOLS = [
@@ -60,54 +63,66 @@ def main(argv=None):
     errpath = a.output.with_suffix(".stderr")
     reportpath = a.output.with_suffix(".json")
 
-    with a.output.open("w") as f, errpath.open("w") as err:
-        try:
-            child = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True
-            )
-        except OSError as exc:
-            raise SystemExit(f"failed to launch perf: {exc}") from exc
-        try:
-            if child.stdout is None:
-                raise RuntimeError("perf subprocess stdout pipe unavailable")
-            for line in child.stdout:
-                f.write(line)
-                lines += 1
-                if "instruction trace error" in line:
-                    errors += 1
-                    match = re.search(r"code (\d+):", line)
-                    error_codes[match.group(1) if match else "unknown"] += 1
-                if errors >= a.max_errors or lines >= a.max_lines:
-                    stop = "error_limit" if errors >= a.max_errors else "line_limit"
-                    child.send_signal(signal.SIGINT)
-                    break
-        finally:
-            if child.stdout is not None:
-                child.stdout.close()
+    # Decode beside the output and move the files into place at the end, so that a run that
+    # cannot start, decodes nothing or is interrupted leaves an earlier decode as it was.
+    with tempfile.TemporaryDirectory(dir=a.output.parent, prefix=f".{a.output.name}.") as tmp:
+        staged = Path(tmp)
+        with (staged / a.output.name).open("w") as f, (staged / errpath.name).open("w") as err:
             try:
-                status = child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                status = child.wait()
-                stop = "decoder_shutdown_timeout"
+                child = subprocess.Popen(
+                    command, stdout=subprocess.PIPE, stderr=err, text=True, start_new_session=True
+                )
+            except OSError as exc:
+                raise SystemExit(f"failed to launch perf: {exc}") from exc
+            try:
+                if child.stdout is None:
+                    raise RuntimeError("perf subprocess stdout pipe unavailable")
+                for line in child.stdout:
+                    f.write(line)
+                    lines += 1
+                    if "instruction trace error" in line:
+                        errors += 1
+                        match = re.search(r"code (\d+):", line)
+                        error_codes[match.group(1) if match else "unknown"] += 1
+                    if errors >= a.max_errors or lines >= a.max_lines:
+                        stop = "error_limit" if errors >= a.max_errors else "line_limit"
+                        child.send_signal(signal.SIGINT)
+                        break
+            finally:
+                if child.stdout is not None:
+                    child.stdout.close()
+                try:
+                    status = child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    status = child.wait()
+                    stop = "decoder_shutdown_timeout"
 
-    report = {
-        "command": command,
-        "exit_code": status,
-        "stop": stop,
-        "output_lines": lines,
-        "trace_errors": errors,
-        "error_codes": dict(error_codes),
-        "instruction_mismatch_errors": error_codes.get("6", 0),
-        "elapsed_seconds": time.monotonic() - start,
-        "scope": (
-            "Bounded decoder observation only. A size-limited source capture, "
-            "interrupted/error decode or limited requested time cannot establish absent events."
-        ),
-    }
-    reportpath.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report))
-    if stop == "decoder_shutdown_timeout" or (stop not in ("line_limit", "error_limit") and status != 0):
+        report = {
+            "command": command,
+            "exit_code": status,
+            "stop": stop,
+            "output_lines": lines,
+            "trace_errors": errors,
+            "error_codes": dict(error_codes),
+            "instruction_mismatch_errors": error_codes.get("6", 0),
+            "elapsed_seconds": time.monotonic() - start,
+            "scope": (
+                "Bounded decoder observation only. A size-limited source capture, "
+                "interrupted/error decode or limited requested time cannot establish absent events."
+            ),
+        }
+        failed = stop == "decoder_shutdown_timeout" or (stop not in ("line_limit", "error_limit") and status != 0)
+        if failed and not lines:
+            print((staged / errpath.name).read_text(errors="replace"), end="", file=sys.stderr)
+            print(f"perf failed without decoding anything (status {status}); {a.output} not written", file=sys.stderr)
+        else:
+            os.replace(staged / a.output.name, a.output)
+            os.replace(staged / errpath.name, errpath)
+            (staged / reportpath.name).write_text(json.dumps(report, indent=2) + "\n")
+            os.replace(staged / reportpath.name, reportpath)
+            print(json.dumps(report))
+    if failed:
         raise SystemExit(status if status > 0 else 1)
 
 
